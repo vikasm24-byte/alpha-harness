@@ -48,6 +48,7 @@ BULK_DATASETS_WAIT = 12.0
 REGION_DATASETS_CONCURRENCY = 4
 
 PAGED_FIELDS_CONCURRENCY = 4
+MAX_BACKFILL_DATASETS = 40
 
 SCOPE_ATTEMPTS = 3
 
@@ -303,7 +304,8 @@ class CatalogSync:
     ) -> list[BulkField]:
         """One market's fields, however the platform is willing to hand them over."""
         if target.region != REGION_AGNOSTIC_REGION:
-            return await self.endpoints.list_data_fields_all(**target.params)
+            bulk = await self.endpoints.list_data_fields_all(**target.params)
+            return await self._backfill_missing(bulk, target, bulk_datasets, market, run_id, cancel)
 
         datasets = await _shared_datasets(bulk_datasets, target)
         if datasets is None:
@@ -333,6 +335,64 @@ class CatalogSync:
                 f"{target.label}: {len(lost)} of {len(datasets)} datasets could not be read "
                 f"({'; '.join(lost[:3])})"
             )
+        return out
+
+    async def _backfill_missing(
+        self,
+        bulk: list[BulkField],
+        target: SyncTarget,
+        bulk_datasets: asyncio.Task[dict[tuple[str, int, str], list[DataSet]] | None],
+        market: dict[str, Any],
+        run_id: int,
+        cancel: asyncio.Event,
+    ) -> list[BulkField]:
+        """The bulk read plus any dataset BRAIN lists with fields but left out of it.
+
+        The bulk ``/data-fields`` read can lag behind ``/data-sets``: a freshly added
+        dataset shows up in the list yet none of its fields come back, which left it
+        browsable with "0 fields". Those datasets are read one by one. Best effort: a
+        failure here never costs the market the fields it already has.
+        """
+        try:
+            datasets = await _shared_datasets(bulk_datasets, target)
+            if datasets is None:
+                datasets = await self.endpoints.list_data_sets_all(**target.params)
+        except SyncCancelled, CatalogUnusableError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - the bulk fields are still good
+            log.warning("sync_all.backfill_skipped", target=target.label, error=_reason(exc))
+            return bulk
+
+        have = {f.dataset.id for f in bulk if f.dataset is not None}
+        missing = [d.id for d in datasets if d.id not in have and (d.field_count or 0) > 0]
+        if not missing:
+            return bulk
+        missing = missing[:MAX_BACKFILL_DATASETS]
+        log.info("sync_all.backfill", target=target.label, datasets=missing)
+
+        gate = asyncio.Semaphore(PAGED_FIELDS_CONCURRENCY)
+        out = list(bulk)
+
+        async def one(dataset_id: str) -> None:
+            async with gate:
+                _check(cancel)
+                try:
+                    found = await self.endpoints.list_data_fields_paged(dataset_id, **target.params)
+                except SyncCancelled, CatalogUnusableError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - best effort, logged
+                    log.warning(
+                        "sync_all.backfill_failed",
+                        target=target.label,
+                        dataset=dataset_id,
+                        error=_reason(exc),
+                    )
+                    return
+                out.extend(found)
+                market["fields"] = len(out)
+                await self._emit(run_id)
+
+        await asyncio.gather(*(one(d) for d in missing))
         return out
 
     async def _crawl_all(

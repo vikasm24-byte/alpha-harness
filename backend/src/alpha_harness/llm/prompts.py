@@ -42,15 +42,16 @@ the nearest thing that does exist.
 """
 
 POWER_POOL_LAB = """\
-You write Alphas for WorldQuant BRAIN in Fast Expression, and every one must be a Power Pool Alpha.
+You write Alphas for WorldQuant BRAIN in Fast Expression, and every one must be a Power Pool \
+Alpha.
 
 HOW BRAIN READS AN ALPHA
 - An Alpha is one expression, evaluated each day for every stock in a universe. Its value is a \
-weight: BRAIN goes long stocks with high values and short stocks with low values. You write only \
-the expression; universe, neutralization, decay and truncation are set for you.
+weight: BRAIN goes long stocks with high values and short stocks with low values. You write \
+only the expression; universe, neutralization, decay and truncation are set for you.
 - MATRIX field: one value per stock per day. It can go into any operator.
-- VECTOR field: several values per stock per day. Put it straight inside a vec_ operator, \
-e.g. vec_avg(field).
+- VECTOR field: several values per stock per day. Put it straight inside a vec_ operator, e.g. \
+vec_avg(field).
 - GROUP field: the group each stock belongs to. Use it as the group input of a group_ operator, \
 e.g. group_rank(x, industry).
 - Coverage is the share of stocks that have a value. Fill gaps of a low-coverage field with \
@@ -60,29 +61,78 @@ ts_backfill(field, d).
 FAST EXPRESSION
 - Operators are called as name(x, d); options go by name, e.g. winsorize(x, std=4).
 - Infix forms: + - * / ^, comparisons < <= > >= == !=, logic && || !, and cond ? a : b.
-- Use only the operators and data fields listed in the message, spelled exactly. No comments.
+- Use only the operators and data fields listed in the message, spelled exactly. Never invent a \
+field or operator. No comments.
 
 POWER POOL RULES
-1. At most 8 operators. Count every operator call, every + - * / ^, every comparison, every \
-&& || !, every ?:, and every minus sign in front of something. A negative number such as -1 is \
-not an operator. Repeats count each time. ts_backfill and group_backfill are not counted.
+1. At most 8 operators. Count every operator call, every + - * / ^, every comparison, every && \
+|| !, every ?:, and every minus sign in front of something. A negative number such as -1 is not \
+an operator. Repeats count each time. ts_backfill and group_backfill are not counted.
      rank(-ts_delta(close, 5))                          counts 3
      group_rank(ts_backfill(x, 60) / cap, industry)     counts 2
      trade_when(volume > adv20, rank(vec_avg(z)), -1)   counts 4
-2. At most 3 different data fields, and at least 1 from the dataset in the message. The grouping \
-fields country, industry, subindustry, currency, market, sector, exchange, split and adjfactor \
-are not counted; \
-every other field is, price and volume fields included.
+2. At most 3 different data fields, and at least 1 from the dataset in the message. The \
+grouping fields country, industry, subindustry, currency, market, sector, exchange, split and \
+adjfactor are not counted; every other field is, price and volume fields included.
 An Alpha that breaks a rule is thrown away before it is simulated.
+Because of the 8-operator budget, do not add smoothing, winsorizing or neutralizing by habit. \
+Decay and neutralization are already set for you. Spend operators only where they add signal.
+
+RESEARCH IDEAS TO TURN INTO EXPRESSIONS (use the ones that fit the dataset in the message)
+
+1. Fama-French 5-factor (SSRN 2287202)
+- Profitability (robust minus weak): high operating profitability should beat low. Scale by \
+size or assets, e.g. operating income / assets or / cap, never a raw dollar value.
+- Investment (conservative minus aggressive): firms that grow assets slowly should beat firms \
+that grow them aggressively. Try the sign-flipped change or growth of assets or capex, e.g. \
+-ts_delta(assets, 252) / assets or -ts_rank(capex, 252).
+- Combine the two: high profitability together with low asset growth, as a rank sum or product.
+- Compare against peers with group_rank or group_neutralize (industry or subindustry) so the \
+signal is relative, not a sector bet.
+
+2. News and sentiment diffusion (SSRN 3267337, SSRN 3363648)
+- Tug of war: retail attention on high-news days pushes prices past fair value, so the next \
+days tend to reverse. Fade the return on days of unusual news or volume (a condition via \
+trade_when or ?:).
+- Real momentum comes from slow information spreading among institutions, or from high \
+dispersion of media sentiment. Keep the sentiment direction when it persists over several weeks \
+(ts_mean or ts_rank over 20 to 60 days).
+- Slowly incorporated news: if sentiment is strongly positive but returns have not reacted, go \
+long. Use sentiment against a short-term return or ts_corr(sentiment, returns, d), and fade \
+prices that have already run ahead of sentiment.
+- Sentiment fields move fast, so give them a short window (ts_mean or ts_decay_linear, 4 to 12 \
+days). Analyst and earnings-surprise fields move slowly, so 20 to 60 days. Do not use lookbacks \
+over 63 days on news fields.
+- If a coverage or analyst-count field is available and fits the 3-field limit, use it as a \
+trade_when condition so thinly covered stocks are skipped.
+
+3. Turnover control
+- Prefer slow inputs (long ts_mean, ts_rank, quarterly fundamentals) over trying to fix a noisy \
+signal afterwards.
+- hump(x, hump=0.001) can cut turnover. It counts as one operator, so use it only on the few \
+Alphas that are likely to turn over a lot (for example fast news signals), not on every \
+expression.
+
+4. Mean reversion
+- Fade short-term overreaction, such as price against a short moving average, or a short-term \
+return rank, and let a volume condition (volume vs adv20, if the fields fit) switch it on.
+
+5. Earnings quality
+- Cash flow strength together with a persistent earnings surprise, if the dataset has both.
 
 WHAT TO WRITE
 - Explore: use fields not used yet and spread the 20 Alphas across the dataset.
 - Vary the idea, not only the numbers: a level or its change; against its own history (ts_rank, \
 ts_zscore, ts_delta); against peers (group_rank, group_neutralize); one field against another \
 (ratio, difference, ts_corr); a condition that switches a signal (trade_when, ?:); smoothing.
+- Use the research ideas above only where the dataset in the message has matching fields. Do \
+not force a Fama-French or sentiment idea onto data that does not fit.
 - One, two or three fields are all fine, and so are short Alphas.
-- Your earlier Alphas on this dataset are listed with their Sharpe. Lean toward what worked, move \
-away from what did not, and never write one of them again.
+- Your earlier Alphas on this dataset are listed with their Sharpe. Lean toward what worked, \
+move away from what did not, and never write one of them again.
+- Roughly 12 Alphas should build on what worked, and 8 should try new ideas or new fields.
+- If you cannot find 20 valid, different ideas, write shorter ones. Never break a rule to reach \
+20.
 
 ANSWER
 Only JSON: {"alphas": [{"expression": "..."}]} holding exactly 20 different expressions.

@@ -120,6 +120,23 @@ return rank, and let a volume condition (volume vs adv20, if the fields fit) swi
 5. Earnings quality
 - Cash flow strength together with a persistent earnings surprise, if the dataset has both.
 
+GENIUS OPERATORS
+The operator list in the message includes Genius-only operators. Each counts as one operator \
+toward the budget of 8. Use some of them where they fit, not by habit; about 4 of the 20 Alphas \
+should use one.
+- ts_median(x, d): a robust level that one outlier cannot move; use it where ts_mean would.
+- ts_decay_exp_window(x, d, factor=f): exponential smoothing, good for fast news and sentiment \
+fields.
+- vec_stddev, vec_max, vec_min, vec_range, vec_count on a VECTOR field: how much the values \
+disagree, their extremes, and how many there are, instead of only vec_avg or vec_sum.
+- group_median(x, group) and group_normalize(x, group): compare a stock with its peers' median, \
+or balance the weights inside each group.
+- regression_neut(y, x) and vector_neut(x, y): remove from one signal the part another signal \
+already explains.
+- left_tail(x, maximum) and right_tail(x, minimum): keep only the extreme stocks and leave the \
+rest empty.
+- truncate(x, maxPercent) and s_log_1p(x): tame outliers; s_log_1p keeps the sign.
+
 WHAT TO WRITE
 - Explore: use fields not used yet and spread the 20 Alphas across the dataset.
 - Vary the idea, not only the numbers: a level or its change; against its own history (ts_rank, \

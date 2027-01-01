@@ -28,7 +28,7 @@ from ..llm.keys import BudgetExhaustedError, LLMError, LLMUnavailable
 from ..llm.prompts import POWER_POOL_LAB
 from ..llm.text import FENCE
 from ..tasks import spawn
-from . import scheduler, search
+from . import research_cards, scheduler, search
 from .fastexpr import (
     Node,
     ParseError,
@@ -332,6 +332,7 @@ def user_prompt(
     memory: str,
     offset: int,
     budget: int,
+    research: str = "",
 ) -> tuple[str, int]:
     """The user turn, and how many field lines it shows.
 
@@ -360,6 +361,7 @@ def user_prompt(
     )
     tail = "\n\n".join(
         [
+            *([research] if research else []),
             f"YOUR EARLIER ALPHAS ON {ctx.id}\n{memory}",
             *(
                 [
@@ -494,6 +496,13 @@ async def _write(optimizer: Optimizer, study_id: int) -> None:
 
         memory = await memory_of(optimizer, study_id, dataset)
         offset = int(by.get(dataset, {}).get("offset", 0))
+        batch = int(llm.get("calls") or 0)
+        total_fields = len(ctx.fields)
+        first = offset % total_fields if total_fields else 0
+        in_view = (ctx.fields[first:] + ctx.fields[:first])[:FIELDS_PER_CALL]
+        research, card_id = await research_cards.offer(
+            optimizer.db, study_id, dataset, [f.id for f in in_view], batch, PROPOSED
+        )
         items: list[dict[str, Any]] = []
         answered = False
         failing: str | None = None
@@ -503,7 +512,9 @@ async def _write(optimizer: Optimizer, study_id: int) -> None:
         model = models[0]
         shown = 0
         for model in models:
-            user, shown = user_prompt(ctx, operators, run, memory, offset, model.prompt_tokens)
+            user, shown = user_prompt(
+                ctx, operators, run, memory, offset, model.prompt_tokens, research
+            )
             entry = {
                 "at": utcnow().isoformat(),
                 "dataset": dataset,
@@ -585,7 +596,8 @@ async def _write(optimizer: Optimizer, study_id: int) -> None:
                         Trial(
                             study_id=study_id,
                             number=number,
-                            params={"dataset": dataset, "model": model.id},
+                            params={"dataset": dataset, "model": model.id}
+                            | ({"card": card_id, "batch": batch} if card_id else {}),
                             distributions={},
                             expression=expression,
                             settings=settings,

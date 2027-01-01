@@ -500,7 +500,7 @@ async def _write(optimizer: Optimizer, study_id: int) -> None:
         total_fields = len(ctx.fields)
         first = offset % total_fields if total_fields else 0
         in_view = (ctx.fields[first:] + ctx.fields[:first])[:FIELDS_PER_CALL]
-        research, card_id = await research_cards.offer(
+        research, card_id, flipped = await research_cards.offer(
             optimizer.db, study_id, dataset, [f.id for f in in_view], batch, PROPOSED
         )
         items: list[dict[str, Any]] = []
@@ -597,7 +597,11 @@ async def _write(optimizer: Optimizer, study_id: int) -> None:
                             study_id=study_id,
                             number=number,
                             params={"dataset": dataset, "model": model.id}
-                            | ({"card": card_id, "batch": batch} if card_id else {}),
+                            | (
+                                {"card": card_id, "batch": batch, "flipped": flipped}
+                                if card_id
+                                else {}
+                            ),
                             distributions={},
                             expression=expression,
                             settings=settings,

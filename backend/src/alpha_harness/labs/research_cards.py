@@ -33,6 +33,8 @@ log = structlog.get_logger(__name__)
 CARDS_FILE = "research_cards.jsonl"
 CREDIT_WINDOW = 600
 SCORE_FLOOR, SCORE_CEILING, SCORE_SCALE = -1.0, 3.0, 2.0
+REVERSED_BELOW = -1.0
+REVERSED_AFTER = 2
 
 _lock = asyncio.Lock()
 
@@ -98,6 +100,16 @@ def _apply_cooldown(
     return ready or pool  # a small deck relaxes the cooldown rather than offering nothing
 
 
+def is_reversed(card: dict[str, Any]) -> bool:
+    """Whether Alphas written from this idea score strongly negative again and again.
+
+    That means the idea is real but works the other way round in this market: negate it.
+    """
+    raw = card.get("avg_score", card.get("avg_fitness"))
+    uses = int(card.get("times_used", 0))
+    return raw is not None and uses >= REVERSED_AFTER and float(raw) <= REVERSED_BELOW
+
+
 def _ucb_pick(
     pool: list[dict[str, Any]],
     targets: set[str],
@@ -118,6 +130,8 @@ def _ucb_pick(
         raw = c.get("avg_score", c.get("avg_fitness"))
         if raw is None:
             raw = c.get("best_score", c.get("best_fitness"))
+        if raw is not None and is_reversed(c):
+            raw = -float(raw)
         exploit = (
             0.0 if raw is None else max(SCORE_FLOOR, min(float(raw), SCORE_CEILING)) / SCORE_SCALE
         )
@@ -241,6 +255,14 @@ def format_for_strategist(selection: dict[str, Any], label: str) -> str:
                 "Transfer only the economic mechanism to this dataset's fields; "
                 "do not copy field names from the card."
             )
+        if is_reversed(card):
+            lines.append(
+                f"REVERSED HERE: Alphas written from this idea averaged Sharpe "
+                f"{float(card.get('avg_score', 0)):.1f} in this market, so it works the other "
+                "way round. Write the opposite direction: negate the signal, for example "
+                "-1 * (...) or swap the two sides of a difference, so the stocks the idea "
+                "would buy are sold."
+            )
         lines.append(
             "Write several of the Alphas as different ways of expressing this idea, "
             "and keep the rest free."
@@ -258,20 +280,21 @@ async def offer(
     field_ids: list[str],
     current_round: int,
     pending_message: str,
-) -> tuple[str, str | None]:
+) -> tuple[str, str | None, bool]:
     """Credit finished batches, then pick the card for the next call.
 
-    Returns the prompt block and the chosen card id, or ``("", None)`` with no cards file.
+    Returns the prompt block, the chosen card id and whether the card was offered reversed, or
+    ``("", None, False)`` with no cards file.
     Never raises: a damaged file costs the cards, not the task.
     """
     path = cards_path()
     if not path.exists():
-        return "", None
+        return "", None, False
     try:
         async with _lock:
             cards = await asyncio.to_thread(load_cards, path)
             if not cards:
-                return "", None
+                return "", None, False
             await _credit(db, study_id, cards, current_round, pending_message)
             selection = select_research_context(
                 cards, field_ids, dataset, current_round=current_round
@@ -281,10 +304,10 @@ async def offer(
                 card["last_used_round"] = current_round
             await asyncio.to_thread(save_cards, path, cards)
             text = format_for_strategist(selection, dataset)
-            return text, (str(card["id"]) if card else None)
+            return text, (str(card["id"]) if card else None), bool(card and is_reversed(card))
     except Exception:
         log.exception("research_cards.offer_failed", study_id=study_id)
-        return "", None
+        return "", None, False
 
 
 async def _credit(
@@ -325,6 +348,10 @@ async def _credit(
                 and isinstance(t.values[0], int | float)
             ]
             if scores:
-                record_card_outcome(cards, card_id, sum(scores) / len(scores), current_round)
+                mean = sum(scores) / len(scores)
+                # A batch written reversed is credited as the idea itself, not the negation,
+                # so a card stays reversed while the negation keeps working.
+                flipped = any((t.params or {}).get("flipped") for t in trials)
+                record_card_outcome(cards, card_id, -mean if flipped else mean, current_round)
             for t in trials:
                 t.params = {**(t.params or {}), "credited": True}

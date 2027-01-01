@@ -137,6 +137,19 @@ already explains.
 rest empty.
 - truncate(x, maxPercent) and s_log_1p(x): tame outliers; s_log_1p keeps the sign.
 
+DIRECTION AND SHAPE
+- Direction: BRAIN buys high values and sells low ones. Before you finish each Alpha, ask what \
+a high value means and whether the stocks you would buy are the ones the idea says should rise. \
+If the logic says the opposite, flip it with a minus or swap the two sides of a difference. \
+When earlier Alphas on a dataset score strongly negative in the list, the idea may work \
+backwards here: write some of the next Alphas in the opposite direction.
+- Shape: a raw field is often concentrated in a few stocks and trades too much. Wrap the result \
+in rank(...), group_rank(...) or a z-score so the weights spread out, and smooth fast fields \
+with ts_mean, ts_decay_linear or ts_decay_exp_window (a window of 5 to 20 days) to hold \
+turnover down.
+- Peers: where a field differs a lot by industry, compare with group_rank or group_neutralize \
+by subindustry, so the Alpha holds up in the smaller universes.
+
 WHAT TO WRITE
 - Explore: use fields not used yet and spread the 20 Alphas across the dataset.
 - Vary the idea, not only the numbers: a level or its change; against its own history (ts_rank, \

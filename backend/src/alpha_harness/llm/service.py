@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 import httpx2
 import structlog
 from openai import DefaultAsyncHttpxClient
+from sqlalchemy.exc import OperationalError
 
 from ..schemas import camel_dict
 from .budget import Ledger
@@ -371,8 +372,13 @@ class LLMService:
                     (usage.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0
                 ) or max(0, reported - prompt - output)
                 total = reported or estimate
-                await self.ledger.record(key_id, model, total)
-                await self.keys.mark(key_id)
+                try:
+                    await self.ledger.record(key_id, model, total)
+                    await self.keys.mark(key_id)
+                except OperationalError as exc:
+                    # Bookkeeping only: a database that stays locked must not cost the batch
+                    # an answer that has already been paid for.
+                    log.warning("llm.usage_not_recorded", key_id=key_id, error=str(exc)[:200])
 
                 return Answer(
                     text=text.strip(),

@@ -1568,6 +1568,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/power-pool-lab/papers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Papers
+         * @description The research papers BRAIN attaches to this market's datasets, as read. Free.
+         */
+        get: operations["papers_api_power_pool_lab_papers_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/power-pool-lab/papers/cards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Paper Cards Build
+         * @description Turn the papers of one market's datasets into research cards, one model request per
+         *     paper, up to ``max_papers``. Papers already turned into cards are skipped.
+         */
+        post: operations["paper_cards_build_api_power_pool_lab_papers_cards_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/power-pool-lab/preview": {
         parameters: {
             query?: never;
@@ -4513,6 +4554,22 @@ export interface components {
              * @enum {string}
              */
             maxTrade: "ON" | "OFF";
+        };
+        /** PaperCardsRequest */
+        PaperCardsRequest: {
+            /** Delay */
+            delay: number;
+            /**
+             * Max Papers
+             * @default 30
+             */
+            max_papers: number;
+            /** Model */
+            model?: string | null;
+            /** Region */
+            region: string;
+            /** Universe */
+            universe: string;
         };
         /** ParentField */
         ParentField: {
@@ -9022,6 +9079,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PowerPoolOptions"];
+                };
+            };
+        };
+    };
+    papers_api_power_pool_lab_papers_get: {
+        parameters: {
+            query: {
+                region: string;
+                delay: number;
+                universe: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    paper_cards_build_api_power_pool_lab_papers_cards_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaperCardsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

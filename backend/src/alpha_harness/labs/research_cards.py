@@ -340,13 +340,19 @@ async def _credit(
             )
             if waiting:
                 continue
-            scores = [
-                float(t.values[0])
-                for t in trials
-                if t.state == TrialState.COMPLETE
-                and t.values
-                and isinstance(t.values[0], int | float)
-            ]
+            # One expression is simulated under several neutralizations and universes, and
+            # some of them (a style factor, say) wreck a signal that works elsewhere. Judge
+            # the idea by each expression's best run, not by the average of every run.
+            best: dict[str, float] = {}
+            for t in trials:
+                if (
+                    t.state == TrialState.COMPLETE
+                    and t.values
+                    and isinstance(t.values[0], int | float)
+                ):
+                    key = t.expression or str(t.id)
+                    best[key] = max(best.get(key, float("-inf")), float(t.values[0]))
+            scores = list(best.values())
             if scores:
                 mean = sum(scores) / len(scores)
                 # A batch written reversed is credited as the idea itself, not the negation,

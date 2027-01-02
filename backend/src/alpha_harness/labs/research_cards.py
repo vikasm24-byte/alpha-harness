@@ -35,8 +35,14 @@ CREDIT_WINDOW = 600
 SCORE_FLOOR, SCORE_CEILING, SCORE_SCALE = -1.0, 3.0, 2.0
 REVERSED_BELOW = -1.0
 REVERSED_AFTER = 2
+RETIRE_AFTER = 8
 
 _lock = asyncio.Lock()
+
+
+def lock() -> asyncio.Lock:
+    """The lock every reader and writer of the cards file takes."""
+    return _lock
 
 
 def cards_path() -> Path:
@@ -98,6 +104,24 @@ def _apply_cooldown(
         or (current_round - int(c["last_used_round"])) >= cooldown_rounds
     ]
     return ready or pool  # a small deck relaxes the cooldown rather than offering nothing
+
+
+def retire_failures(cards: list[dict[str, Any]]) -> list[str]:
+    """Stop offering a card that has had its chance and whose best runs still lose money.
+
+    Judged on the same score the picker sees (each expression's best run), after
+    ``RETIRE_AFTER`` batches. The card stays in the file with ``retired`` set, so deleting that
+    key brings it back.
+    """
+    gone: list[str] = []
+    for card in cards:
+        if card.get("retired") or card.get("source") == "wq_forum_thread":
+            continue
+        raw = card.get("avg_score")
+        if raw is not None and int(card.get("times_used", 0)) >= RETIRE_AFTER and float(raw) < 0:
+            card["retired"] = True
+            gone.append(str(card.get("id")))
+    return gone
 
 
 def is_reversed(card: dict[str, Any]) -> bool:
@@ -199,7 +223,7 @@ def select_research_context(
         [c for c in cards if on_dataset(c)],
         max_tips,
     )
-    ideas = [c for c in cards if c.get("source") != "wq_forum_thread"]
+    ideas = [c for c in cards if c.get("source") != "wq_forum_thread" and not c.get("retired")]
     if not ideas:
         return {"card": None, "mode": "none", "forum_tips": tips}
 
@@ -296,6 +320,7 @@ async def offer(
             if not cards:
                 return "", None, False
             await _credit(db, study_id, cards, current_round, pending_message)
+            retire_failures(cards)
             selection = select_research_context(
                 cards, field_ids, dataset, current_round=current_round
             )

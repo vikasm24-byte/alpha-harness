@@ -28,7 +28,7 @@ from ..llm.keys import BudgetExhaustedError, LLMError, LLMUnavailable
 from ..llm.prompts import POWER_POOL_LAB
 from ..llm.text import FENCE
 from ..tasks import spawn
-from . import research_cards, scheduler, search
+from . import paper_cards, research_cards, scheduler, search
 from .fastexpr import (
     Node,
     ParseError,
@@ -503,6 +503,7 @@ async def _write(optimizer: Optimizer, study_id: int) -> None:
         research, card_id, flipped = await research_cards.offer(
             optimizer.db, study_id, dataset, [f.id for f in in_view], batch, PROPOSED
         )
+        await paper_cards.learn(optimizer.db, optimizer.llm, study_id, models[0].ref, batch)
         items: list[dict[str, Any]] = []
         answered = False
         failing: str | None = None

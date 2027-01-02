@@ -1,6 +1,7 @@
 """LLM Power Pool Lab: datasets, a model, cores and simulations, then add the task to Tasks.
 
-Nothing here calls the LLM or simulates; the preview shows the exact first prompt.
+Nothing here calls the LLM or simulates, except the paper cards below, which spend a few model
+requests; the preview shows the exact first prompt.
 """
 
 from typing import Annotated, Any
@@ -10,7 +11,7 @@ from pydantic import BaseModel, Field
 
 from ..catalog.queries import FieldFilter
 from ..db.models import utcnow
-from ..labs import power_pool, search
+from ..labs import paper_cards, power_pool, search
 from ..labs.fastexpr import operator_table
 from ..labs.launch import (
     NO_NEUTRALIZATION,
@@ -239,4 +240,42 @@ async def add_task(body: PowerPoolRequest, state: State) -> AddedTask:
         template_source=(
             "# LLM Power Pool Lab writes its expressions with an LLM; there is no template."
         ),
+    )
+
+
+class PaperCardsRequest(BaseModel):
+    region: str
+    delay: int = Field(ge=0, le=1)
+    universe: str
+    model: str | None = None
+    max_papers: int = Field(default=30, ge=1, le=100)
+
+
+@router.get("/papers")
+async def papers(state: State, region: str, delay: int, universe: str) -> dict[str, Any]:
+    """The research papers BRAIN attaches to this market's datasets, as read. Free."""
+    found = await paper_cards.collect(state.endpoints, region, delay, universe)
+    return {
+        "datasets": len(found),
+        "papers": sum(len(d["papers"]) for d in found),
+        "items": found,
+    }
+
+
+@router.post("/papers/cards")
+async def paper_cards_build(body: PaperCardsRequest, state: State) -> dict[str, Any]:
+    """Turn the papers of one market's datasets into research cards, one model request per
+    paper, up to ``max_papers``. Papers already turned into cards are skipped."""
+    models = await state.llm.runnable()
+    ref = body.model or (models[0]["ref"] if models else None)
+    if ref is None:
+        raise refuse(409, "no_model", "No model can run: add an API key first.")
+    return await paper_cards.build(
+        state.llm,
+        state.endpoints,
+        region=body.region,
+        delay=body.delay,
+        universe=body.universe,
+        model_ref=ref,
+        max_papers=body.max_papers,
     )

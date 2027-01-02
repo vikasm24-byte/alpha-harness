@@ -25,6 +25,8 @@ from ..llm.keys import LLMError
 from . import research_cards
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from ..llm.service import LLMService
 
 log = structlog.get_logger(__name__)
@@ -151,6 +153,20 @@ async def collect(endpoints: Any, region: str, delay: int, universe: str) -> lis
     return found
 
 
+def _load_seen(path: Path) -> set[str]:
+    try:
+        return {str(i) for i in json.loads(path.read_text(encoding="utf-8"))}
+    except OSError, ValueError, TypeError:
+        return set()
+
+
+def _save_seen(path: Path, seen: set[str]) -> None:
+    try:
+        path.write_text(json.dumps(sorted(seen)), encoding="utf-8")
+    except OSError:
+        log.warning("paper_cards.seen_not_saved", path=str(path))
+
+
 def _read(text: str) -> list[dict[str, Any]]:
     try:
         body = json.loads(text)
@@ -191,6 +207,10 @@ async def build(
     added: list[str] = []
     tokens = 0
     read = 0
+    outcomes = {"no_idea": 0, "too_short": 0, "unreadable": 0, "empty_answer": 0}
+    samples: list[dict[str, str]] = []
+    seen_path = path.with_name("research_papers_read.json")
+    seen = _load_seen(seen_path)
     async with research_cards.lock():
         cards = await asyncio.to_thread(research_cards.load_cards, path)
         known = {str(c.get("id")) for c in cards}
@@ -199,7 +219,7 @@ async def build(
                 if read >= max_papers:
                     break
                 paper_id = f"{slug(d['dataset_id'])}__{slug(paper['title'] or paper['url'])}"
-                if any(i.startswith(paper_id) for i in known):
+                if paper_id in seen or any(i.startswith(paper_id) for i in known):
                     continue
                 read += 1
                 user = (
@@ -221,9 +241,25 @@ async def build(
                     log.warning("paper_cards.llm_failed", error=str(exc)[:200])
                     break
                 tokens += answer.total_tokens
-                for n, raw in enumerate(_read(answer.text), start=1):
+                parsed = _read(answer.text)
+                if not answer.text.strip():
+                    outcomes["empty_answer"] += 1
+                elif not parsed:
+                    outcomes["no_idea" if '"cards"' in answer.text else "unreadable"] += 1
+                if not parsed and len(samples) < 4:
+                    samples.append(
+                        {
+                            "paper": paper["title"] or paper["url"],
+                            "answer": answer.text[:300],
+                            "model": answer.model,
+                        }
+                    )
+                if answer.text.strip() and ('"cards"' in answer.text or parsed):
+                    seen.add(paper_id)
+                for n, raw in enumerate(parsed, start=1):
                     clean = _clean(raw)
                     if clean is None:
+                        outcomes["too_short"] += 1
                         continue
                     card_id = f"{paper_id}__{n}"
                     cards.append(
@@ -242,12 +278,15 @@ async def build(
                     added.append(card_id)
         if added:
             await asyncio.to_thread(research_cards.save_cards, path, cards)
+        _save_seen(seen_path, seen)
     return {
         "datasets": len(datasets),
         "papers": papers_total,
         "read": read,
         "added": added,
         "tokens": tokens,
+        "outcomes": outcomes,
+        "samples": samples,
     }
 
 

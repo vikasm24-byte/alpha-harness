@@ -197,10 +197,14 @@ async def build(
     region: str,
     delay: int,
     universe: str,
-    model_ref: str | None,
+    model_refs: list[str],
     max_papers: int = MAX_PAPERS,
 ) -> dict[str, Any]:
-    """Add a card or two per paper to the cards file. Returns what was read and added."""
+    """Add a card or two per paper to the cards file. Returns what was read and added.
+
+    ``model_refs`` are tried in order; one that its key cannot use is skipped for the rest of
+    the run, and the build only stops when none is left.
+    """
     datasets = await collect(endpoints, region, delay, universe)
     papers_total = sum(len(d["papers"]) for d in datasets)
     path = research_cards.cards_path()
@@ -210,6 +214,7 @@ async def build(
     outcomes = {"no_idea": 0, "too_short": 0, "unreadable": 0, "empty_answer": 0}
     samples: list[dict[str, str]] = []
     error = ""
+    failed: dict[str, str] = {}
     seen_path = path.with_name("research_papers_read.json")
     seen = _load_seen(seen_path)
     async with research_cards.lock():
@@ -231,17 +236,24 @@ async def build(
                     f"Paper link: {paper['url'] or '(none given)'}\n"
                     f"Paper summary: {paper['summary'] or '(none given)'}"
                 )
-                try:
-                    answer = await llm.generate(
-                        system=PAPER_SYSTEM,
-                        user=user,
-                        model_ref=model_ref,
-                        response_schema=CARD_SCHEMA,
-                        temperature=0.3,
-                    )
-                except LLMError as exc:
-                    error = f"{type(exc).__name__}: {str(exc)[:400]}"
-                    log.warning("paper_cards.llm_failed", error=error)
+                answer = None
+                for ref in model_refs:
+                    if ref in failed:
+                        continue
+                    try:
+                        answer = await llm.generate(
+                            system=PAPER_SYSTEM,
+                            user=user,
+                            model_ref=ref,
+                            response_schema=CARD_SCHEMA,
+                            temperature=0.3,
+                        )
+                        break
+                    except LLMError as exc:
+                        failed[ref] = f"{type(exc).__name__}: {str(exc)[:300]}"
+                        log.warning("paper_cards.llm_failed", model=ref, error=failed[ref])
+                if answer is None:
+                    error = "; ".join(f"{r}: {e}" for r, e in failed.items()) or "no model to ask"
                     break
                 read += 1
                 tokens += answer.total_tokens
@@ -292,6 +304,7 @@ async def build(
         "outcomes": outcomes,
         "samples": samples,
         "error": error,
+        "failed_models": failed,
     }
 
 

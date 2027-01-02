@@ -267,8 +267,8 @@ async def paper_cards_build(body: PaperCardsRequest, state: State) -> dict[str, 
     """Turn the papers of one market's datasets into research cards, one model request per
     paper, up to ``max_papers``. Papers already turned into cards are skipped."""
     models = await state.llm.runnable()
-    ref = body.model or (models[0]["ref"] if models else None)
-    if ref is None:
+    refs = [body.model] if body.model else [m["ref"] for m in models]
+    if not refs:
         raise refuse(409, "no_model", "No model can run: add an API key first.")
     return await paper_cards.build(
         state.llm,
@@ -276,6 +276,6 @@ async def paper_cards_build(body: PaperCardsRequest, state: State) -> dict[str, 
         region=body.region,
         delay=body.delay,
         universe=body.universe,
-        model_ref=ref,
+        model_refs=refs,
         max_papers=body.max_papers,
     )

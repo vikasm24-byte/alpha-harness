@@ -209,19 +209,21 @@ async def build(
     read = 0
     outcomes = {"no_idea": 0, "too_short": 0, "unreadable": 0, "empty_answer": 0}
     samples: list[dict[str, str]] = []
+    error = ""
     seen_path = path.with_name("research_papers_read.json")
     seen = _load_seen(seen_path)
     async with research_cards.lock():
         cards = await asyncio.to_thread(research_cards.load_cards, path)
         known = {str(c.get("id")) for c in cards}
         for d in datasets:
+            if error:
+                break
             for paper in d["papers"]:
-                if read >= max_papers:
+                if read >= max_papers or error:
                     break
                 paper_id = f"{slug(d['dataset_id'])}__{slug(paper['title'] or paper['url'])}"
                 if paper_id in seen or any(i.startswith(paper_id) for i in known):
                     continue
-                read += 1
                 user = (
                     f"Dataset: {d['dataset_name']} ({d['dataset_id']})\n"
                     f"Dataset description: {d['description']}\n\n"
@@ -238,8 +240,10 @@ async def build(
                         temperature=0.3,
                     )
                 except LLMError as exc:
-                    log.warning("paper_cards.llm_failed", error=str(exc)[:200])
+                    error = f"{type(exc).__name__}: {str(exc)[:400]}"
+                    log.warning("paper_cards.llm_failed", error=error)
                     break
+                read += 1
                 tokens += answer.total_tokens
                 parsed = _read(answer.text)
                 if not answer.text.strip():
@@ -287,6 +291,7 @@ async def build(
         "tokens": tokens,
         "outcomes": outcomes,
         "samples": samples,
+        "error": error,
     }
 
 
